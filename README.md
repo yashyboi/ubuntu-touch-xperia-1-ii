@@ -494,7 +494,12 @@ systemctl status pdx203-camera-launch
 | `build.sh` | Clones the UBports `halium-generic-adaptation-build-tools` into `build/` and runs them |
 | `FEATURES.md` | Per-feature status tracker |
 
-## 7. License and credits
+## 7. Contributors
+
+- **Gemini (Antigravity)** — port development, device bring-up and testing.
+- **DeepSeek (DeepSeek Harness / `dsh`)** — documentation, install/update guide and repository maintenance.
+
+## 8. License and credits
 
 Port-specific code is GPL-3.0 (see [LICENSE](LICENSE)); the modified Lomiri and
 System Settings QML files keep their upstream GPL-3.0 headers.
