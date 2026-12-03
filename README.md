@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Experimental software — flashing this port can brick your device, wipe all data, or leave it unbootable. Use at your own risk. The author and contributors are not liable for any damage, data loss, or hardware failure caused by installing or using this project.**
+
 # Ubuntu Touch for Sony Xperia 1 II (`pdx203`)
 
 Community port of **Ubuntu Touch 24.04-2.x** (Lomiri, Halium 11 / VNDK 30) to the
