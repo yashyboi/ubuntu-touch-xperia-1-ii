@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep pdx203 reachable for remote SSH/Tailscale work (wake lock policy)
+After=lxc-android-config.service
+
+[Service]
+ExecStart=/usr/local/bin/pdx203-remote-access
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Drop the bogus keymaster@3.0::IKeymasterDevice/softwareonly declaration from
+# the Halium 11 system VINTF manifest before the Android container starts.
+#
+# Why: no such HAL exists on pdx203, but because it is declared,
+# hwservicemanager treats it as a lazy HAL and getService() blocks forever.
+# That makes /system/bin/wait_for_keymaster hang, so Halium ships it disabled.
+# Without it, keymaster HMAC key agreement never runs. The Qualcomm gatekeeper
+# (which lives in the keymaster TA) then rejects every enroll with status -30,
+# no hardware auth token can be minted, and fingerprint enrollment is
+# impossible (biometryd used to SEGV on the NULL token).
+#
+# The edited copy is bind-mounted over the original (both mount points of the
+# read-only system image). pdx203-keymaster-hmac.service runs the agreement.
+
+SRC=/android/system/etc/vintf/manifest.xml
+OUT=/run/pdx203/system-manifest.xml
+LOG=/run/pdx203/fix-vintf.log
+
+mkdir -p /run/pdx203
+[ -f "$SRC" ] || exit 0
+grep -q softwareonly "$SRC" || { echo "no softwareonly entry" >> "$LOG"; exit 0; }
+
+# Remove every <hal>...</hal> block that mentions "softwareonly".
+awk '
+    /<hal[ >]/ { buf = $0 "\n"; inhal = 1; drop = 0; if ($0 ~ /<\/hal>/) { inhal = 0; printf "%s", buf } ; next }
+    inhal      { buf = buf $0 "\n"; if ($0 ~ /softwareonly/) drop = 1;
+                 if ($0 ~ /<\/hal>/) { inhal = 0; if (!drop) printf "%s", buf }; next }
+               { print }
+' "$SRC" > "$OUT.tmp" && mv "$OUT.tmp" "$OUT" || exit 1
+chmod 644 "$OUT"
+chcon --reference="$SRC" "$OUT" 2>/dev/null || true
+
+for dst in /android/system/etc/vintf/manifest.xml \
+           /var/lib/lxc/android/rootfs/system/etc/vintf/manifest.xml; do
+    [ -f "$dst" ] || continue
+    if grep -q softwareonly "$dst"; then
+        mount --bind "$OUT" "$dst" && echo "bound $OUT over $dst" >> "$LOG"
+    fi
+done
+exit 0

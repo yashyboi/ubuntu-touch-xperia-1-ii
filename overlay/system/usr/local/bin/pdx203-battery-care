@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Sony Xperia 1 II (pdx203) Hardware Care daemon.
+
+Manages:
+  - Charge Separation (H.S. Power Control) and Sony hardware LRC Charge Limits
+  - RGB Status/Charging LED (/sys/class/leds/{red,green,blue})
+  - Double-Tap to Wake (/sys/class/sec/tsp/cmd)
+"""
+
+import subprocess
+import sys
+import time
+
+BAT_DIR = "/sys/class/power_supply/battery"
+EXT_DIR = "/sys/class/power_supply/battery_ext"
+USB_DIR = "/sys/class/power_supply/usb"
+LED_DIR = "/sys/class/leds"
+TSP_CMD = "/sys/class/sec/tsp/cmd"
+
+THERMAL_ON_DECIC = 380   # 38.0 C
+THERMAL_OFF_DECIC = 350  # 35.0 C
+
+
+def read_str(path, default=""):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def read_int(path, default=0):
+    try:
+        return int(read_str(path, str(default)))
+    except ValueError:
+        return default
+
+
+def write_val(path, val):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(val))
+    except OSError:
+        pass
+
+
+def set_rgb_led(r, g, b, breath_r=0):
+    write_val(f"{LED_DIR}/red/breath", breath_r)
+    write_val(f"{LED_DIR}/green/breath", 0)
+    write_val(f"{LED_DIR}/blue/breath", 0)
+    write_val(f"{LED_DIR}/red/brightness", r)
+    write_val(f"{LED_DIR}/green/brightness", g)
+    write_val(f"{LED_DIR}/blue/brightness", b)
+
+
+def apply_dt2w(enabled):
+    flag = "1" if enabled else "0"
+    # Only toggle aod_enable (do NOT force doze_mode_change/set_lowpower_mode
+    # while display is awake, as that puts sec_touchscreen into doze mode).
+    write_val(TSP_CMD, f"aod_enable,{flag}")
+
+
+def get_gsettings():
+    cfg = {
+        "charge-separation": False,
+        "charge-limit-enabled": False,
+        "charge-limit-max": 80,
+        "auto-thermal-separation": True,
+        "rgb-led-enabled": True,
+        "double-tap-to-wake": True,
+    }
+    try:
+        out = subprocess.check_output(
+            [
+                "su",
+                "-",
+                "phablet",
+                "-c",
+                "XDG_RUNTIME_DIR=/run/user/32011 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/32011/bus gsettings list-recursively com.pdx203.settings",
+            ],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        for line in out.splitlines():
+            parts = line.split(None, 2)
+            if len(parts) != 3:
+                continue
+            _, key, val = parts
+            if key in (
+                "charge-separation",
+                "charge-limit-enabled",
+                "auto-thermal-separation",
+                "rgb-led-enabled",
+                "double-tap-to-wake",
+            ):
+                cfg[key] = val.strip().lower() == "true"
+            elif key == "charge-limit-max":
+                try:
+                    cfg[key] = max(70, min(95, int(val.strip())))
+                except ValueError:
+                    pass
+    except Exception:
+        pass
+    return cfg
+
+
+def main():
+    thermal_active = False
+    last_dt2w = None
+    last_led = None
+
+    while True:
+        cfg = get_gsettings()
+        temp = read_int(f"{BAT_DIR}/temp", 250)
+        cap = read_int(f"{BAT_DIR}/capacity", 50)
+        status = read_str(f"{BAT_DIR}/status", "Unknown")
+        usb_online = read_int(f"{USB_DIR}/online", 0) == 1
+
+        if cfg["auto-thermal-separation"]:
+            if not thermal_active and temp >= THERMAL_ON_DECIC:
+                thermal_active = True
+            elif thermal_active and temp <= THERMAL_OFF_DECIC:
+                thermal_active = False
+        else:
+            thermal_active = False
+
+        # 1. Sony hardware LRC charge limit
+        if cfg["charge-limit-enabled"]:
+            soc_max = cfg["charge-limit-max"]
+            soc_min = max(60, soc_max - 5)
+            write_val(f"{EXT_DIR}/lrc_socmax", soc_max)
+            write_val(f"{EXT_DIR}/lrc_socmin", soc_min)
+            write_val(f"{EXT_DIR}/lrc_enable", 1)
+        else:
+            write_val(f"{EXT_DIR}/lrc_enable", 0)
+
+        # 2. Charge Separation (H.S. Power Control)
+        separate = cfg["charge-separation"] or thermal_active
+        write_val(f"{BAT_DIR}/charging_enabled", 0 if separate else 1)
+
+        # 3. Double-Tap to Wake (apply on startup or when changed)
+        if cfg["double-tap-to-wake"] != last_dt2w:
+            apply_dt2w(cfg["double-tap-to-wake"])
+            last_dt2w = cfg["double-tap-to-wake"]
+
+        # 4. RGB Status & Charging LED
+        if not cfg["rgb-led-enabled"]:
+            led_state = (0, 0, 0, 0)
+        elif usb_online and separate:
+            led_state = (0, 0, 90, 0)       # Blue: H.S. Power / Charge Separation active
+        elif status == "Full" or (usb_online and cfg["charge-limit-enabled"] and cap >= cfg["charge-limit-max"]):
+            led_state = (0, 80, 0, 0)       # Green: Full or Charge Limit reached
+        elif status == "Charging":
+            if cap < 15:
+                led_state = (90, 0, 0, 0)   # Red: Charging (<15%)
+            elif cap < 90:
+                led_state = (100, 35, 0, 0) # Amber: Charging (15%-89%)
+            else:
+                led_state = (0, 80, 0, 0)   # Green: Charging (>=90%)
+        elif cap <= 15:
+            led_state = (90, 0, 0, 1)       # Pulsing Red: Low battery
+        else:
+            led_state = (0, 0, 0, 0)        # Off
+
+        if led_state != last_led:
+            set_rgb_led(*led_state)
+            last_led = led_state
+
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

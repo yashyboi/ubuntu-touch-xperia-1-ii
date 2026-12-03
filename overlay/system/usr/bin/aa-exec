@@ -1,0 +1,16 @@
+#!/bin/sh
+# pdx203: this kernel runs SELinux, not AppArmor, so click apps launched through
+# aa-exec would fail. Use the real binary (diverted to aa-exec.real) only when
+# AppArmor is actually available; otherwise drop the profile options and exec.
+if [ -d /sys/kernel/security/apparmor ] && [ -x /usr/bin/aa-exec.real ]; then
+  exec /usr/bin/aa-exec.real "$@"
+fi
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    -p|--profile|-n|--namespace) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+exec "$@"

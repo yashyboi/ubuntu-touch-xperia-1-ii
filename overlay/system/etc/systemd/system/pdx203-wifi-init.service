@@ -1,0 +1,12 @@
+[Unit]
+Description=Enable Qualcomm QCA6390 qcacld-3.0 Wi-Fi on Sony Xperia 1 II (pdx203)
+After=lxc-android-config.service
+Wants=lxc-android-config.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo -n /android/vendor/firmware_mnt/image > /sys/module/firmware_class/parameters/path; for i in $(seq 1 30); do [ -c /dev/wlan ] && break; sleep 1; done; [ -c /dev/wlan ] && echo ON > /dev/wlan'
+
+[Install]
+WantedBy=multi-user.target

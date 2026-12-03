@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="com.pdx203.settings" path="/com/pdx203/settings/">
+    <key name="navigation-mode" type="s">
+      <default>'lomiri'</default>
+      <summary>System navigation mode</summary>
+      <description>One of: lomiri, gesture, buttons</description>
+    </key>
+    <key name="charge-separation" type="b">
+      <default>false</default>
+      <summary>Charge Separation (H.S. Power Control)</summary>
+      <description>Power the device directly from USB without charging the battery.</description>
+    </key>
+    <key name="charge-limit-enabled" type="b">
+      <default>false</default>
+      <summary>Enable Battery Charge Limit</summary>
+      <description>Stop charging at charge-limit-max using Sony LRC hardware control.</description>
+    </key>
+    <key name="charge-limit-max" type="i">
+      <default>80</default>
+      <range min="70" max="95"/>
+      <summary>Maximum charge percentage</summary>
+    </key>
+    <key name="auto-thermal-separation" type="b">
+      <default>true</default>
+      <summary>Automatic Thermal Charge Separation</summary>
+      <description>Automatically enable Charge Separation when battery temperature reaches 38 C.</description>
+    </key>
+    <key name="rgb-led-enabled" type="b">
+      <default>true</default>
+      <summary>RGB Notification and Charging LED</summary>
+      <description>Drive the Xperia 1 II RGB LED for charging, full charge, charge separation, and low battery.</description>
+    </key>
+    <key name="double-tap-to-wake" type="b">
+      <default>true</default>
+      <summary>Double-Tap to Wake</summary>
+      <description>Enable Double-Tap to Wake on sec_touchscreen.</description>
+    </key>
+    <key name="phone-desktop-mode" type="b">
+      <default>true</default>
+      <summary>Desktop mode on the phone screen</summary>
+      <description>Switch the built-in screen to Lomiri windowed (desktop) mode when a mouse or touchpad is connected. External monitors always use desktop mode.</description>
+    </key>
+  </schema>
+</schemalist>

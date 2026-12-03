@@ -1,0 +1,37 @@
+#!/bin/sh
+# Keep the phone reachable over Wi-Fi/Tailscale SSH by holding a kernel
+# wake lock while remote work is likely. Policy in /etc/default/pdx203-remote-access:
+#   KEEPAWAKE=auto    hold while on external power OR an SSH session is open (default)
+#   KEEPAWAKE=always  always hold (phone never deep-sleeps; costs battery)
+#   KEEPAWAKE=never   never hold
+LOCK=pdx203-remote-access
+INTERVAL=15
+KEEPAWAKE=auto
+[ -r /etc/default/pdx203-remote-access ] && . /etc/default/pdx203-remote-access
+
+held=0
+hold()    { [ $held = 1 ] || { echo $LOCK > /sys/power/wake_lock && held=1 && echo "wake lock held ($1)"; }; }
+release() { [ $held = 0 ] || { echo $LOCK > /sys/power/wake_unlock; held=0; echo "wake lock released"; }; }
+trap 'release; exit 0' TERM INT
+
+on_power() {
+    for s in usb dc wireless pc_port; do
+        [ "$(cat /sys/class/power_supply/$s/online 2>/dev/null)" = 1 ] && return 0
+    done
+    return 1
+}
+ssh_active() {
+    [ -n "$(ss -Htn state established '( sport = :22 )' 2>/dev/null)" ]
+}
+
+while :; do
+    case "$KEEPAWAKE" in
+        always) hold always ;;
+        never)  release ;;
+        *)      if ssh_active; then hold ssh
+                elif on_power; then hold power
+                else release; fi ;;
+    esac
+    sleep $INTERVAL &
+    wait $!
+done

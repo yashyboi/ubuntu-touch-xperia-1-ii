@@ -1,0 +1,19 @@
+[Unit]
+Description=pdx203: keymaster HMAC key agreement (enables gatekeeper / fingerprint)
+After=lxc-android-config.service
+Requires=lxc-android-config.service
+Before=biometryd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Halium disables Android's own wait_for_keymaster service (it used to hang on
+# the bogus keymaster@3.0/softwareonly entry, see pdx203-fix-vintf). Run it
+# once the container is up: it waits for the keymaster HAL, performs HMAC
+# sharing between keymaster and gatekeeper, and exits.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do lxc-info -n android -s 2>/dev/null | grep -q RUNNING && exit 0; sleep 1; done; exit 1'
+ExecStart=/usr/bin/timeout 120 /usr/bin/lxc-attach -n android -- /system/bin/wait_for_keymaster
+TimeoutStartSec=200
+
+[Install]
+WantedBy=multi-user.target

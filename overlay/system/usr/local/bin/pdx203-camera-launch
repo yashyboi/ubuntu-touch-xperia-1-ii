@@ -1,0 +1,10 @@
+#!/bin/sh
+# Work around intermittent Halium 11 libgui.so ConsumerBase cold-start SIGSEGV
+# by retrying immediately if lomiri-camera-app exits with SIGSEGV (139).
+for attempt in 1 2 3 4; do
+    lomiri-camera-app-migrate.py lomiri-camera-app "$@"
+    rc=$?
+    [ "$rc" -ne 139 ] && exit "$rc"
+    sleep 0.2
+done
+exit 139

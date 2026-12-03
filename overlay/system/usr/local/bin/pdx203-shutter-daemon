@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Sony Xperia 1 II (pdx203) physical camera shutter button daemon.
+
+Sony's gpio-keys driver emits keycode 766 (0x2fe, KEY_CAMERA_SNAPSHOT) on full
+shutter press, which standard Wayland/Qt/Lomiri does not map to Qt.Key_Camera
+(KEY_CAMERA = 212). This daemon listens on gpio-keys (without grabbing it, so
+volume-down and half-press focus events pass through untouched):
+  - If Lomiri Camera is running: injects KEY_CAMERA (212) via /dev/uinput.
+  - If Lomiri Camera is not running: launches Camera via lomiri-app-launch.
+"""
+
+import fcntl
+import glob
+import json
+import os
+import struct
+import subprocess
+import sys
+import time
+
+EV_SYN = 0x00
+EV_KEY = 0x01
+SYN_REPORT = 0x00
+
+KEY_F12 = 88
+KEY_CAMERA = 212
+SONY_KEY_CAMERA_FOCUS = 528
+SONY_KEY_CAMERA_SNAPSHOT = 766
+
+UI_SET_EVBIT = 0x40045564
+UI_SET_KEYBIT = 0x40045565
+UI_DEV_SETUP = 0x405C5503
+UI_DEV_CREATE = 0x5501
+UI_DEV_DESTROY = 0x5502
+
+BUS_VIRTUAL = 0x06
+
+# struct input_event on 64-bit Linux: timeval (16 bytes) + type (H) + code (H) + value (i)
+INPUT_EVENT_FMT = "llHHi"
+INPUT_EVENT_SIZE = struct.calcsize(INPUT_EVENT_FMT)
+
+
+def find_gpio_keys():
+    for name_path in sorted(glob.glob("/sys/class/input/event*/device/name")):
+        try:
+            with open(name_path, "r", encoding="utf-8") as f:
+                if f.read().strip() == "gpio-keys":
+                    event_name = name_path.split("/")[4]
+                    return f"/dev/input/{event_name}"
+        except OSError:
+            continue
+    return None
+
+
+def setup_uinput():
+    fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+    fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
+    fcntl.ioctl(fd, UI_SET_KEYBIT, KEY_CAMERA)
+    fcntl.ioctl(fd, UI_SET_KEYBIT, KEY_F12)
+    # struct uinput_setup: input_id (HHHH) + name (80s) + ff_effects_max (I)
+    setup = struct.pack("HHHH80sI", BUS_VIRTUAL, 0x1234, 0x5678, 1, b"pdx203-camera-shutter", 0)
+    fcntl.ioctl(fd, UI_DEV_SETUP, setup)
+    fcntl.ioctl(fd, UI_DEV_CREATE)
+    return fd
+
+
+def emit_key(uinput_fd, code):
+    now = time.time()
+    sec = int(now)
+    usec = int((now - sec) * 1_000_000)
+    for val in (1, 0):
+        os.write(uinput_fd, struct.pack(INPUT_EVENT_FMT, sec, usec, EV_KEY, code, val))
+        os.write(uinput_fd, struct.pack(INPUT_EVENT_FMT, sec, usec, EV_SYN, SYN_REPORT, 0))
+        time.sleep(0.03)
+
+
+def is_camera_running():
+    res = subprocess.run(
+        ["pgrep", "-f", "lomiri-camera-app"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return res.returncode == 0
+
+
+def launch_camera():
+    cmd = [
+        "su",
+        "-",
+        "phablet",
+        "-c",
+        "XDG_RUNTIME_DIR=/run/user/32011 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/32011/bus lomiri-url-dispatcher appid://camera.ubports/camera/current-user-version",
+    ]
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Retry once if lomiri-camera-app hits the cold-start viewfinder race
+        time.sleep(2.0)
+        if not is_camera_running():
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as exc:
+        print(f"pdx203-shutter-daemon: failed to launch camera: {exc}", file=sys.stderr, flush=True)
+
+
+def main():
+    dev_path = None
+    for _ in range(30):
+        dev_path = find_gpio_keys()
+        if dev_path and os.path.exists(dev_path):
+            break
+        time.sleep(1)
+    if not dev_path:
+        print("pdx203-shutter-daemon: gpio-keys device not found", file=sys.stderr, flush=True)
+        return 1
+
+    uinput_fd = setup_uinput()
+    print(f"pdx203-shutter-daemon: listening on {dev_path}", flush=True)
+    try:
+        with open(dev_path, "rb") as evdev:
+            while True:
+                data = evdev.read(INPUT_EVENT_SIZE)
+                if len(data) < INPUT_EVENT_SIZE:
+                    break
+                _, _, ev_type, code, value = struct.unpack(INPUT_EVENT_FMT, data)
+                if ev_type == EV_KEY and value == 1:
+                    if code == SONY_KEY_CAMERA_FOCUS:
+                        if is_camera_running():
+                            emit_key(uinput_fd, KEY_F12)
+                    elif code == SONY_KEY_CAMERA_SNAPSHOT:
+                        if is_camera_running():
+                            emit_key(uinput_fd, KEY_CAMERA)
+                        else:
+                            launch_camera()
+    finally:
+        try:
+            fcntl.ioctl(uinput_fd, UI_DEV_DESTROY)
+        except OSError:
+            pass
+        os.close(uinput_fd)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

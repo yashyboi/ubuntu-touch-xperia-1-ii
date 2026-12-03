@@ -1,0 +1,12 @@
+[Unit]
+Description=Sony Xperia 1 II (pdx203) Battery Protection Daemon
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/pdx203-battery-care
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

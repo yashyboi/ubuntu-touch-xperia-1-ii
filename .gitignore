@@ -1,0 +1,31 @@
+# Build directories & artifacts
+build/
+builddir/
+workdir/
+out/
+ota/
+*.img
+*.tar
+*.tar.gz
+*.tar.xz
+*.zip
+*.log
+
+# Local secrets / scratch (never commit)
+*.key
+*.pem
+.env
+scratch/
+
+# Device captures / dumps (may contain serials, IMEI, MACs, account data)
+*.png
+*.jpg
+*.raw
+*logcat*
+*.dmesg
+*.pcap
+dumps/
+captures/
+# Kernel build leftovers
+Module.symvers
+*.ko

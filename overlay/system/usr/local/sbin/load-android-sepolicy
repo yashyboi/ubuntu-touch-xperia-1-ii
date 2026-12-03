@@ -1,0 +1,42 @@
+#!/bin/sh
+# Load the Sony Android 12 vendor SELinux policy into the kernel before the
+# Halium LXC starts.
+#
+# Why this exists: the Halium 11 (Android 11) GSI ships no precompiled policy,
+# so the kernel boots with no policy loaded.  The Xperia 1 II's Android 12
+# vendor vndservicemanager then rejects every addService() call with
+# "SELinux: Unknown class service_manager", which means display.qservice never
+# registers and lomiri-system-compositor cannot open the HWC HAL.  Loading the
+# policy makes the service_manager class known (kernel stays permissive), so
+# display.qservice registers and the UI can start.
+#
+# The binary is compiled once from the device's own CIL files with:
+#   secilc -N -m -M true -G -c 30 \
+#     /system/etc/selinux/plat_sepolicy.cil \
+#     /system/etc/selinux/mapping/30.0.cil \
+#     /vendor/etc/selinux/plat_pub_versioned.cil \
+#     /vendor/etc/selinux/vendor_sepolicy.cil \
+#     -o /usr/lib/halium/android-sepolicy
+# -N is required because Android 12 vendor CIL and the Android 11 GSI plat CIL
+# trip a few neverallow rules; the kernel is permissive, so that is acceptable.
+
+POLICY=/usr/lib/halium/android-sepolicy
+LOG=/run/android-sepolicy.log
+
+[ -s "$POLICY" ] || exit 0
+
+if [ -s /sys/fs/selinux/policy ]; then
+    echo "policy already loaded ($(wc -c < /sys/fs/selinux/policy) bytes)" >> "$LOG"
+    exit 0
+fi
+
+if ! grep -q 'selinuxfs /sys/fs/selinux selinuxfs' /proc/mounts; then
+    mkdir -p /sys/fs/selinux
+    mount -t selinuxfs selinuxfs /sys/fs/selinux || exit 0
+fi
+
+# selinuxfs accepts the policy in a single write; cat(1) splits it into
+# 128 KiB chunks and the kernel rejects the partial write with EINVAL.
+dd if="$POLICY" of=/sys/fs/selinux/load bs=1048576 count=1 2>/dev/null || exit 1
+[ -s /sys/fs/selinux/policy ] || exit 1
+echo "loaded $(wc -c < /sys/fs/selinux/policy) bytes" >> "$LOG"

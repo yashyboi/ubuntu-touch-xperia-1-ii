@@ -1,0 +1,4 @@
+# auto   = stay awake while charging or while an SSH session is connected
+# always = never deep-sleep (best for unattended remote development)
+# never  = normal power management
+KEEPAWAKE=auto
